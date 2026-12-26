@@ -7,6 +7,7 @@ module
 
 public import TauCeti.Combinatorics.SimpleGraph.Perfect.StarCutset
 
+import TauCeti.Combinatorics.SimpleGraph.Clique.Basic
 import TauCeti.Combinatorics.SimpleGraph.Connectivity.Connected
 import TauCeti.Combinatorics.SimpleGraph.CycleGraph
 import TauCeti.Combinatorics.SimpleGraph.PathGraph.Basic
@@ -46,9 +47,9 @@ structure IsSkewPartition (G : SimpleGraph V) (A B : Set V) : Prop where
   /-- The two sets partition the vertex set. -/
   isCompl : IsCompl A B
   /-- The first side is disconnected. -/
-  left : ¬(G.induce A).Preconnected
+  not_preconnected_left : ¬(G.induce A).Preconnected
   /-- The second side is disconnected in the complement. -/
-  right : ¬(Gᶜ.induce B).Preconnected
+  not_preconnected_compl_right : ¬(Gᶜ.induce B).Preconnected
 
 /-- A pair is balanced if induced paths of length at least two with ends in the second
 set and interior in the first have even length, and likewise after exchanging the sets
@@ -107,7 +108,7 @@ theorem isBalancedSkewPartition_iff :
 
 /-- Complementation exchanges the parts of a skew partition. -/
 theorem IsSkewPartition.compl (h : G.IsSkewPartition A B) : Gᶜ.IsSkewPartition B A :=
-  ⟨h.isCompl.symm, h.right, by simpa using h.left⟩
+  ⟨h.isCompl.symm, h.not_preconnected_compl_right, by simpa using h.not_preconnected_left⟩
 
 @[simp] theorem isSkewPartition_compl :
     Gᶜ.IsSkewPartition B A ↔ G.IsSkewPartition A B :=
@@ -141,7 +142,7 @@ theorem IsBalanced.mono (h : G.IsBalanced A B) (hX : X ⊆ A) (hY : Y ⊆ B) :
 /-- A vertex of the separator adjacent to all its other vertices makes it a star cutset. -/
 theorem IsSkewPartition.isStarCutset (h : G.IsSkewPartition A B) {v : V} (hv : v ∈ B)
     (hadj : ∀ w ∈ B, w ≠ v → G.Adj v w) : G.IsStarCutset B :=
-  isStarCutset_def.mpr ⟨⟨v, hv, hadj⟩, h.isCompl.symm.compl_eq.symm ▸ h.left⟩
+  isStarCutset_def.mpr ⟨⟨v, hv, hadj⟩, h.isCompl.symm.compl_eq.symm ▸ h.not_preconnected_left⟩
 
 /-! ### Moving vertices across a balanced pair -/
 
@@ -193,8 +194,8 @@ private theorem IsBalanced.even_of_pathGraph {n : ℕ} (h : G.IsBalanced A B)
   rintro _ ⟨i, hi', rfl⟩
   exact hi i (Walk.mem_interior.mp hi').2.1 (Walk.mem_interior.mp hi').2.2
 
-private theorem IsBalanced.not_isIndContained_cycleGraph (h : G.IsBalanced Xᶜ X)
-    (hG : G.IsBerge) {H : SimpleGraph (Option S)}
+private theorem IsBalanced.not_isIndContained_cycleGraph
+    (h : G.IsBalanced (S \ X) (S ∩ X)) (hG : (G.induce S).IsBerge) {H : SimpleGraph (Option S)}
     (hold : ∀ u v : S, H.Adj (some u) (some v) ↔ G.Adj u v)
     (hnew : ∀ v : S, H.Adj none (some v) ↔ (v : V) ∈ X)
     {n : ℕ} (hn : 5 ≤ n) (ho : Odd n) : ¬cycleGraph n ⊴ H := by
@@ -202,11 +203,12 @@ private theorem IsBalanced.not_isIndContained_cycleGraph (h : G.IsBalanced Xᶜ 
   by_cases he : none ∈ Set.range e
   case neg =>
     choose f hf using fun i ↦ Option.ne_none_iff_exists.mp (fun hi ↦ he ⟨i, hi⟩)
-    refine (isBerge_def.mp hG n hn ho).1 ⟨⟨⟨fun i ↦ (f i : V), ?_⟩, ?_⟩⟩
+    refine (isBerge_def.mp hG n hn ho).1 ⟨⟨⟨f, ?_⟩, ?_⟩⟩
     · intro i j hij
-      exact e.injective ((hf i).symm.trans ((congrArg some (Subtype.ext hij)).trans (hf j)))
+      exact e.injective ((hf i).symm.trans ((congrArg some hij).trans (hf j)))
     · intro i j
-      exact (hold _ _).symm.trans (by rw [hf, hf, e.map_adj_iff])
+      rw [induce_adj]
+      exact (hold (f i) (f j)).symm.trans (by rw [hf, hf, e.map_adj_iff])
   -- Rotate the cycle to put the new vertex first. The remaining vertices form an
   -- induced path in the original graph, and only its ends see the new vertex.
   obtain ⟨i, hi⟩ := he
@@ -233,22 +235,26 @@ private theorem IsBalanced.not_isIndContained_cycleGraph (h : G.IsBalanced Xᶜ 
     rw [← hd, hf, d.map_adj_iff, TauCeti.cycleGraph_adj_iff_val (by omega)]
     simp only [Fin.ext_iff, Fin.val_succ, Fin.val_zero, Fin.val_last, true_and]
     omega
-  have hev := h.even_of_pathGraph F (by omega) ((hF _).2 (.inl rfl)) ((hF _).2 (.inr rfl))
-    fun j hj hk hjX ↦ (hF j).1 hjX |>.elim hj hk
+  have hs (j) : F j ∈ S := (f j).property
+  have hev := h.even_of_pathGraph F (by omega) ⟨hs _, (hF _).2 (.inl rfl)⟩
+    ⟨hs _, (hF _).2 (.inr rfl)⟩ fun j hj hk ↦ ⟨hs j, fun hjX ↦ ((hF j).1 hjX).elim hj hk⟩
   exact Nat.not_even_iff_odd.mpr ho (hev.add even_two)
 
-/-- Adjoining a vertex with neighbourhood `X` to an induced subgraph of a Berge graph
-preserves the Berge property if the pair `(Xᶜ, X)` is balanced. Only vertices in the
-inducing set `S` are retained from the original graph. -/
-theorem IsBalanced.isBerge_of_adj_none (h : G.IsBalanced Xᶜ X) (hG : G.IsBerge)
+/-- Adjoining a vertex with neighbourhood `S ∩ X` to the Berge graph induced on `S`
+preserves the Berge property if the pair `(S \ X, S ∩ X)` is balanced. -/
+theorem IsBalanced.isBerge_of_adj_none (h : G.IsBalanced (S \ X) (S ∩ X))
+    (hG : (G.induce S).IsBerge)
     {H : SimpleGraph (Option S)}
     (hold : ∀ u v : S, H.Adj (some u) (some v) ↔ G.Adj u v)
     (hnew : ∀ v : S, H.Adj none (some v) ↔ (v : V) ∈ X) : H.IsBerge := by
   rw [isBerge_def]
   intro n hn ho
-  have hc : Gᶜ.IsBalanced Xᶜᶜ Xᶜ := by simpa only [compl_compl] using h.compl
+  have hc : Gᶜ.IsBalanced (S \ Xᶜ) (S ∩ Xᶜ) := by
+    simpa only [Set.sdiff_eq, compl_compl] using h.compl
   refine ⟨h.not_isIndContained_cycleGraph hG hold hnew hn ho,
-    hc.not_isIndContained_cycleGraph hG.compl ?_ ?_ hn ho⟩
+    hc.not_isIndContained_cycleGraph ?_ ?_ ?_ hn ho⟩
+  · rw [induce_compl]
+    exact hG.compl
   · intro u v
     simp only [compl_adj, ne_eq, Option.some.injEq, Subtype.val_inj, hold]
   · intro v
@@ -315,7 +321,9 @@ private theorem IsMinimumImperfect.exists_palette (hG : G.IsMinimumImperfect)
   have hcard : Nat.card (Option S) < Nat.card V := by
     rw [Finite.card_option, Nat.card_coe_set_eq, ← Set.ncard_add_ncard_compl S]
     omega
-  have hp := hG.isPerfect_of_natCard_lt hcard (hb.isBerge_of_adj_none hG.isBerge hold hnew)
+  have hbS : G.IsBalanced (S \ X) (S ∩ X) := hb.mono (fun _ hx ↦ hx.2) Set.inter_subset_right
+  have hp := hG.isPerfect_of_natCard_lt hcard
+    (hbS.isBerge_of_adj_none (hG.isBerge.induce S) hold hnew)
   obtain ⟨I, hI, hcount⟩ := hp.exists_weighted_cover (extension_weight_le hold hnew)
   have hex (x : V) : ∃ i, ∀ hx : x ∈ S, some ⟨x, hx⟩ ∈ I i := by
     by_cases hx : x ∈ S
@@ -355,42 +363,34 @@ private theorem IsMinimumImperfect.exists_clique_split (hG : G.IsMinimumImperfec
     (Set.ncard_le_ncard_of_injOn c (fun _ hx ↦ hk hx) (inj hK hs)).trans_eq hPc
   refine ⟨C, hXC, ?_, fun K hK hs ↦ ⟨bound hK hs, fun hk ↦ ?_⟩⟩
   · intro y hy hyC
-    obtain ⟨L, hL⟩ := (G.induce X).exists_isNClique_cliqueNum
-    let K := Subtype.val '' (L : Set X)
-    have hK : G.IsClique K := isClique_induce_iff.mp hL.isClique
-    have hKX : K ⊆ X := Subtype.coe_image_subset _ _
+    obtain ⟨K, hKX, hK, hcard⟩ := G.exists_isClique_subset_ncard_eq_cliqueNum_induce X
     have hKy : y ∉ K := fun h ↦ (hc (hKX h) hy).ne rfl
     have hle := bound (hK.insert (a := y) fun _ hz _ ↦ (hc (hKX hz) hy).symm)
       (Set.insert_subset (hsub (.inr hy)) (hKX.trans (Set.subset_union_left.trans hsub)))
       (Set.insert_subset hyC (hKX.trans hXC))
-    rw [Set.ncard_insert_of_notMem hKy, Set.ncard_image_of_injective _ Subtype.val_injective,
-      Set.ncard_coe_finset, hL.card_eq] at hle
+    rw [Set.ncard_insert_of_notMem hKy, hcard] at hle
     omega
   · refine (Set.ncard_le_ncard_of_injOn c ?_ (inj hK hs)).trans_eq hP
     exact fun _ hx ↦ by_contra (hk hx)
 
 /-! ### Combining the two sides -/
 
-/-- A skew partition splits into four nonempty sets, two anticomplete to each other
-on the first side and two complete to each other on the second. -/
-theorem IsSkewPartition.exists_split (h : G.IsSkewPartition A B) :
-    ∃ L R X Y : Set V, L.Nonempty ∧ R.Nonempty ∧ X.Nonempty ∧ Y.Nonempty ∧
-      A = L ∪ R ∧ B = X ∪ Y ∧ Gᶜ.IsCompleteBetween L R ∧ G.IsCompleteBetween X Y := by
-  have split {H : SimpleGraph V} {T : Set V} (hd : ¬(H.induce T).Preconnected) :
-      ∃ L R : Set V, L.Nonempty ∧ R.Nonempty ∧ T = L ∪ R ∧ Hᶜ.IsCompleteBetween L R := by
-    rw [← subsingleton_connectedComponent_iff, not_subsingleton_iff_nontrivial] at hd
-    obtain ⟨C, D, hCD⟩ := nontrivial_iff.mp hd
-    let L := Subtype.val '' C.supp
-    refine ⟨L, T \ L, C.nonempty_supp.image _,
-      ConnectedComponent.sdiff_image_val_supp_nonempty_of_ne hCD, ?_, ?_⟩
-    · have : L ⊆ T := Subtype.coe_image_subset _ _
-      rw [Set.union_sdiff_self, Set.union_eq_self_of_subset_left this]
-    · intro u hu v hv
-      exact ⟨ne_of_mem_of_not_mem hu hv.2, fun ha ↦
-        hv.2 (ConnectedComponent.mem_image_val_supp_of_adj hu ha hv.1)⟩
-  obtain ⟨L, R, hl, hr, hA, hLR⟩ := split h.left
-  obtain ⟨X, Y, hx, hy, hB, hXY⟩ := split h.right
-  exact ⟨L, R, X, Y, hl, hr, hx, hy, hA, hB, hLR, by simpa using hXY⟩
+/-- A partition is skew exactly when each side splits into two nonempty sets,
+anticomplete to each other on the first side and complete to each other on the second. -/
+theorem isSkewPartition_iff_exists_split :
+    G.IsSkewPartition A B ↔ IsCompl A B ∧
+      ∃ L R X Y : Set V, L.Nonempty ∧ R.Nonempty ∧ X.Nonempty ∧ Y.Nonempty ∧
+        A = L ∪ R ∧ B = X ∪ Y ∧ Gᶜ.IsCompleteBetween L R ∧ G.IsCompleteBetween X Y := by
+  constructor
+  · intro h
+    obtain ⟨L, R, hl, hr, hA, hLR⟩ :=
+      not_preconnected_induce_iff_exists_split.mp h.not_preconnected_left
+    obtain ⟨X, Y, hx, hy, hB, hXY⟩ :=
+      not_preconnected_induce_iff_exists_split.mp h.not_preconnected_compl_right
+    exact ⟨h.isCompl, L, R, X, Y, hl, hr, hx, hy, hA, hB, hLR, by simpa using hXY⟩
+  · rintro ⟨hc, L, R, X, Y, hl, hr, hx, hy, hA, hB, hLR, hXY⟩
+    exact ⟨hc, not_preconnected_induce_iff_exists_split.mpr ⟨L, R, hl, hr, hA, hLR⟩,
+      not_preconnected_induce_iff_exists_split.mpr ⟨X, Y, hx, hy, hB, by simpa using hXY⟩⟩
 
 variable {L R : Set V}
 
@@ -451,7 +451,8 @@ theorem IsMinimumImperfect.not_isBalancedSkewPartition (hG : G.IsMinimumImperfec
     (A B : Set V) : ¬G.IsBalancedSkewPartition A B := by
   intro h
   have := hG.finite
-  obtain ⟨L, R, X, Y, hl, hr, hx, hy, rfl, rfl, hLR, hXY⟩ := h.toIsSkewPartition.exists_split
+  obtain ⟨-, L, R, X, Y, hl, hr, hx, hy, rfl, rfl, hLR, hXY⟩ :=
+    isSkewPartition_iff_exists_split.mp h.toIsSkewPartition
   obtain ⟨C, hX, hY, hbound⟩ := h.exists_clique_split hG hl hr hLR hXY
   -- Each part of the new partition is proper, hence perfect. Its size is bounded
   -- by its clique number times the independence number of the whole graph.
@@ -463,10 +464,9 @@ theorem IsMinimumImperfect.not_isBalancedSkewPartition (hG : G.IsMinimumImperfec
       rw [← cliqueNum_compl, ← induce_compl, ← cliqueNum_compl]
       exact Gᶜ.cliqueNum_induce_le T
     have hc : (G.induce T).cliqueNum ≤ k := by
-      obtain ⟨K, hK⟩ := (G.induce T).exists_isNClique_cliqueNum
-      have hle := hk _ (isClique_induce_iff.mp hK.isClique) (Subtype.coe_image_subset _ _)
-      rwa [Set.ncard_image_of_injective _ Subtype.val_injective, Set.ncard_coe_finset,
-        hK.card_eq] at hle
+      obtain ⟨K, hKT, hK, hcard⟩ := G.exists_isClique_subset_ncard_eq_cliqueNum_induce T
+      exact hcard.ge.trans (hk K hK hKT)
+    rw [← Nat.card_coe_set_eq]
     exact hp.natCard_le_indepNum_mul_cliqueNum.trans (Nat.mul_le_mul hi hc)
   have h₁ := size (hy.mono hY) fun K hK ↦ (hbound K hK).1
   have h₂ := size (T := Cᶜ) (by simpa using hx.mono hX) fun K hK ↦ (hbound K hK).2
